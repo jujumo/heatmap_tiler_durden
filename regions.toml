@@ -1,0 +1,5 @@
+# Regions the tiles can be made for: bbox = [west, south, east, north] in degrees.
+
+[alpes_nord]
+title = "Northern Alps"
+bbox = [5.3, 44.8, 7.2, 46.4]

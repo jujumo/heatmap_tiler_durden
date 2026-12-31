@@ -1,0 +1,15 @@
+html, body { margin: 0; height: 100%; font: 13px/1.4 system-ui, sans-serif; }
+#map { position: fixed; inset: 0; background: #dfe3e6; }
+#panel { position: fixed; top: 10px; right: 10px; z-index: 1000; width: 240px; padding: 10px 12px;
+  background: rgba(255, 255, 255, .93); border-radius: 6px; box-shadow: 0 1px 6px rgba(0, 0, 0, .35); }
+#panel h1 { margin: 0 0 6px; font-size: 15px; }
+#panel h1 span { font-weight: 400; color: #666; }
+#panel p { margin: 6px 0; color: #555; font-size: 12px; }
+#panel label { display: grid; grid-template-columns: 80px 1fr; align-items: center; margin-top: 4px; }
+#modes { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 4px; margin-bottom: 8px; }
+#modes button { padding: 4px 2px; border: 1px solid #bbb; border-radius: 4px; background: #fff; font: inherit; cursor: pointer; }
+#modes button.on { background: #234; color: #fff; border-color: #234; }
+#bar { display: block; width: 240px; height: 14px; border-radius: 3px; }
+#ticks { position: relative; height: 16px; font-size: 11px; color: #444; }
+#ticks span { position: absolute; white-space: nowrap; }
+input, select { min-width: 0; font: inherit; }
