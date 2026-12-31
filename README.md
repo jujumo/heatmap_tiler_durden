@@ -7,6 +7,16 @@ any web server gives them. A test page (Leaflet) compares the modes.
 
 The flights are [Volight](https://github.com/jujumo/volight) files (`.vlt`).
 
+## The layers
+
+The northern Alps, 91,831 flights, on the test page. Pixels with fewer than 3 flights are left empty here.
+
+| | |
+|---|---|
+| **traffic**: number of different flights<br>![traffic](doc/traffic.jpg) | **heading**: mean direction of flight<br>![heading](doc/heading.jpg) |
+| **progression**: share of the flight time elapsed<br>![progression](doc/progression.jpg) | **altitude**: mean altitude<br>![altitude](doc/altitude.jpg) |
+| **climb**: mean vertical speed<br>![climb](doc/climb.jpg) | **hour**: mean local solar time<br>![hour](doc/hour.jpg) |
+
 ## Quick start
 
 ```sh
