@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use colour::Mode;
-use path::{mercator, SUB, TILE, Z_REF};
+use path::{SUB, TILE, Z_REF};
 use stats::{stats_path, Block, Path2d, TileStats};
 
 /// A block is shared between threads when it holds more than one flight in `PARTS` (each share takes 130 MB).
@@ -33,7 +33,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Measure the flights in every pixel of every tile of a region: `<out>/<region>/stats/`.
+    /// Measure the flights in every pixel of every tile of the world: `<out>/stats/`.
     Stats(StatsArgs),
     /// Colour the tiles from the statistics: `<mode>/{z}/{x}/{y}.png` and `tiles.json`.
     Render(RenderArgs),
@@ -41,18 +41,13 @@ enum Command {
 
 #[derive(Args)]
 struct StatsArgs {
-    /// Regions: a table per region with `bbox = [west, south, east, north]`.
-    #[arg(long)]
-    regions: PathBuf,
-    #[arg(long, default_value = "alpes_nord")]
-    region: String,
     /// Volight corpus (`.vlt` files, any depth).
     #[arg(long)]
     vlt: PathBuf,
-    /// Directory of the tiles of every region.
+    /// Directory of the tiles.
     #[arg(long)]
     out: PathBuf,
-    #[arg(long, default_value_t = 5)]
+    #[arg(long, default_value_t = 0)]
     min_zoom: u32,
     /// At most 13 (about 14 m per pixel in the Alps).
     #[arg(long, default_value_t = 13)]
@@ -61,12 +56,10 @@ struct StatsArgs {
 
 #[derive(Args)]
 struct RenderArgs {
-    #[arg(long, default_value = "alpes_nord")]
-    region: String,
-    /// Directory of the tiles of every region.
+    /// Directory of the tiles, with the statistics in `stats/`.
     #[arg(long)]
     out: PathBuf,
-    /// Write the tiles there instead of `<out>/<region>/`.
+    /// Write the tiles there instead of `<out>/`.
     #[arg(long)]
     to: Option<PathBuf>,
     #[arg(long, value_enum, value_delimiter = ',', default_values_t = Mode::value_variants().to_vec())]
@@ -79,17 +72,12 @@ struct RenderArgs {
     attribution: String,
 }
 
-#[derive(Deserialize)]
-struct RegionDef {
-    title: Option<String>,
-    bbox: [f64; 4],
-}
+/// The whole Web Mercator map, `[west, south, east, north]`.
+const BOUNDS: [f64; 4] = [-180.0, -85.0511, 180.0, 85.0511];
 
 /// `stats/meta.json`.
 #[derive(Serialize, Deserialize)]
 struct StatsMeta {
-    title: String,
-    bbox: [f64; 4],
     min_zoom: u32,
     max_zoom: u32,
     flights: usize,
@@ -98,7 +86,6 @@ struct StatsMeta {
 /// `tiles.json`: where the tiles are, and what a legend needs.
 #[derive(Serialize)]
 struct TilesMeta {
-    name: String,
     /// `{mode}` is the `id` of one of `modes`.
     tiles: [&'static str; 1],
     scheme: &'static str,
@@ -173,24 +160,14 @@ fn measure(args: &StatsArgs) -> Result<()> {
         args.min_zoom <= args.max_zoom && args.max_zoom <= Z_REF,
         "zooms: 0 <= min <= max <= {Z_REF}"
     );
-    let text = fs::read_to_string(&args.regions)?;
-    let mut regions: BTreeMap<String, RegionDef> = toml::from_str(&text)?;
-    let region = regions
-        .remove(&args.region)
-        .with_context(|| format!("no region {}", args.region))?;
-    let scale = (TILE << Z_REF) as f64 * SUB;
-    let corner = |lon, lat| {
-        let (x, y) = mercator(lon, lat);
-        ((x * scale) as i32, (y * scale) as i32)
-    };
-    let [west, south, east, north] = region.bbox;
-    let ((x0, y0), (x1, y1)) = (corner(west, north), corner(east, south));
+    // the whole map, in the unit of the points
+    let side = (TILE << Z_REF) as i32 * SUB as i32;
+    let inside = [0, 0, side - 1, side - 1];
 
     let start = Instant::now();
     let mut files = Vec::new();
     vlt_files(&args.vlt, &mut files)?;
     files.sort();
-    let inside = [x0, y0, x1, y1];
     let decoded: Vec<Option<Path2d>> = files
         .par_iter()
         .map(|f| {
@@ -203,29 +180,18 @@ fn measure(args: &StatsArgs) -> Result<()> {
     let paths: Vec<Path2d> = decoded.into_iter().flatten().collect();
     let flights = paths.len();
     println!(
-        "{} files, {failed} not readable, {flights} flights in the region, {} points ({:.1} s)",
+        "{} files, {failed} not readable, {flights} flights on the map, {} points ({:.1} s)",
         files.len(),
         paths.iter().map(|p| p.points.len()).sum::<usize>(),
         start.elapsed().as_secs_f64()
     );
 
-    let dir = args.out.join(&args.region).join("stats");
+    let dir = args.out.join("stats");
     // before anything is replaced: a wrong folder must not wipe good statistics
-    ensure!(
-        flights > 0,
-        "{}: no flight crosses {}",
-        args.vlt.display(),
-        args.region
-    );
+    ensure!(flights > 0, "{}: no flight", args.vlt.display());
     fresh_dir(&dir, "meta.json")?;
     for z in (args.min_zoom..=args.max_zoom).rev() {
-        let shift = |v: i32| (v as u32 / SUB as u32 / TILE as u32) >> (Z_REF - z);
-        let (tx, ty) = (shift(x0)..=shift(x1), shift(y0)..=shift(y1));
-        // whole pixels, as `clip` does: those on the edge of the region are kept
-        let unit = (SUB as i32) << (Z_REF - z);
-        let (low, high) = (|v: i32| v / unit * unit, |v: i32| (v / unit + 1) * unit - 1);
-        let edge = [low(x0), low(y0), high(x1), high(y1)];
-        let blocks = flights_by_block(&paths, z, &edge);
+        let blocks = flights_by_block(&paths, z, &inside);
         // most flights may be in a few blocks: share those between the threads
         let share = paths.len().div_ceil(PARTS);
         let written: usize = blocks
@@ -239,11 +205,11 @@ fn measure(args: &StatsArgs) -> Result<()> {
                         block
                     })
                     .reduce_with(Block::merge);
-                let Some(mut block) = block else { return Ok(0) };
-                block.clip(&inside);
+                let Some(block) = block else { return Ok(0) };
                 let mut n = 0;
                 for (x, y, tile) in block.tiles() {
-                    if tx.contains(&x) && ty.contains(&y) {
+                    // a block of a low zoom is larger than the map
+                    if x < 1 << z && y < 1 << z {
                         tile.write(&stats_path(&dir, z, x, y))?;
                         n += 1;
                     }
@@ -257,8 +223,6 @@ fn measure(args: &StatsArgs) -> Result<()> {
         );
     }
     let meta = StatsMeta {
-        title: region.title.unwrap_or_else(|| args.region.clone()),
-        bbox: region.bbox,
         min_zoom: args.min_zoom,
         max_zoom: args.max_zoom,
         flights,
@@ -268,7 +232,7 @@ fn measure(args: &StatsArgs) -> Result<()> {
 }
 
 /// The blocks of zoom `z` where something flew inside `[x0, y0, x1, y1]`, each with the numbers of its
-/// flights, in order. A region as large as the world has a million blocks at zoom 13, nearly all empty.
+/// flights, in order. The world has a million blocks at zoom 13, nearly all empty.
 fn flights_by_block(paths: &[Path2d], z: u32, inside: &[i32; 4]) -> Vec<((u32, u32), Vec<u32>)> {
     let mut pairs: Vec<((u32, u32), u32)> = paths
         .par_iter()
@@ -345,13 +309,13 @@ fn write_png(path: &Path, rgba: &[u8]) -> Result<()> {
 
 fn render(args: &RenderArgs) -> Result<()> {
     let start = Instant::now();
-    let home = args.out.join(&args.region);
+    let home = &args.out;
     let dir = home.join("stats");
     let text = fs::read(dir.join("meta.json"))
         .with_context(|| format!("{}: run `stats` first", dir.display()))?;
     let meta: StatsMeta =
         serde_json::from_slice(&text).context("incomplete statistics: run `stats` again")?;
-    let to = args.to.as_ref().unwrap_or(&home);
+    let to = args.to.as_ref().unwrap_or(home);
     for m in &args.modes {
         fresh_dir(&to.join(m.name()), "mode.json")?;
     }
@@ -412,12 +376,11 @@ fn render(args: &RenderArgs) -> Result<()> {
         })
         .collect();
     let out = TilesMeta {
-        name: meta.title,
         tiles: ["{mode}/{z}/{x}/{y}.png"],
         scheme: "xyz",
         minzoom: meta.min_zoom,
         maxzoom: meta.max_zoom,
-        bounds: meta.bbox,
+        bounds: BOUNDS,
         attribution: args.attribution.clone(),
         flights: meta.flights,
         min_flights: args.min_flights,

@@ -11,7 +11,6 @@ png = "0.17"
 rayon = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.8"
 volight-core = { git = "https://github.com/jujumo/volight", rev = "d9dd347dd7b3d36a5cfa298f7fa46bcb1fd64823" }
 zstd = "0.13"
 

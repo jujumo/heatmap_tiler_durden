@@ -9,7 +9,7 @@ The flights are [Volight](https://github.com/jujumo/volight) files (`.vlt`).
 
 ## The layers
 
-The northern Alps, 91,831 flights, on the test page. Pixels with fewer than 3 flights are left empty here.
+The northern Alps on the test page. Pixels with fewer than 3 flights are left empty here.
 
 | | |
 |---|---|
@@ -20,10 +20,10 @@ The northern Alps, 91,831 flights, on the test page. Pixels with fewer than 3 fl
 ## Quick start
 
 ```sh
-make tiles                 # data/alpes_nord/, from the corpus
+make tiles                 # data/, from the corpus
 make tiles STATS=0         # colours only, from the statistics already there
 make up                    # http://<host>:8091, on every network interface
-make archive               # dist/tiles_alpes_nord.tar.gz, to give away
+make archive               # dist/tiles.tar.gz, to give away
 ```
 
 `PORT` and `BIND` change where `make up` listens. The server has no authentication.
@@ -62,35 +62,27 @@ volight/
 The corpus is mounted read-only. No flight comes with this repository.
 
 What the tool does with the flights: it draws the airborne part only, nothing across the gaps of the
-recording nor the jumps faster than 45 m/s, and nothing outside the region. A file it cannot read is
+recording nor the jumps faster than 45 m/s. A file it cannot read is
 counted (`not readable` in the first line printed) and left out.
 
-## Choosing a region
+## Making the tiles
 
-A region is a table of `regions.toml`, with its bounds in degrees, `[west, south, east, north]`:
-
-```toml
-[alpes_nord]
-title = "Northern Alps"
-bbox = [5.3, 44.8, 7.2, 46.4]
-```
-
-`make tiles REGION=<name>` makes it. A region cannot cross the 180° meridian. Options of the two steps
-go in `STATS_ARGS` (`--min-zoom`, `--max-zoom`) and `RENDER_ARGS` (`--modes`, `--min-flights`,
-`--attribution`), for example `make tiles STATS=0 RENDER_ARGS="--modes heading"`.
+`make tiles` makes them for the whole world, zooms 0 to 13. Options of the two steps go in `STATS_ARGS`
+(`--min-zoom`, `--max-zoom`) and `RENDER_ARGS` (`--modes`, `--min-flights`, `--attribution`), for example
+`make tiles STATS=0 RENDER_ARGS="--modes heading"`.
 
 ## What comes out
 
 ```
-data/<region>/
+data/
   stats/{z}/{x}/{y}.zst     what was measured; only `render` reads it
   stats/meta.json
   traffic/{z}/{x}/{y}.png   one folder per mode: traffic, heading, progression, altitude, climb, hour
   ...
   tiles.json                what a map needs to show them
 dist/
-  tiles_<region>/           the tiles to give away (`make archive`), with a README, without `stats/`
-  tiles_<region>.tar.gz
+  tiles/                    the tiles to give away (`make archive`), with a README, without `stats/`
+  tiles.tar.gz
 ```
 
 - **Tiles**: PNG, 256 × 256 px, transparent, Web Mercator, `{z}/{x}/{y}` with y from the north (XYZ, not
@@ -99,10 +91,10 @@ dist/
 
   | Field | |
   |---|---|
-  | `name`, `attribution` | title of the region, credit given by `--attribution` |
+  | `attribution` | credit given by `--attribution` |
   | `tiles`, `scheme` | address pattern, relative to the file; `{mode}` is the `id` of a mode |
-  | `minzoom`, `maxzoom`, `bounds` | zooms made, and `[west, south, east, north]` |
-  | `flights` | flights that cross the region |
+  | `minzoom`, `maxzoom`, `bounds` | zooms made, and `[west, south, east, north]`: the whole map |
+  | `flights` | flights drawn |
   | `min_flights` | pixels with fewer flights are empty |
   | `traffic_max` | for each zoom, number of flights at the end of the `traffic` scale |
   | `modes` | for each mode: `id`, `colours` of its legend from `min` to `max`, and `unit` |
@@ -115,20 +107,19 @@ dist/
   5100 m.
 - **`data/` shows lone tracks**, `dist/` does not: give away the archive, not `data/`. `make up` serves `data/`.
 
-A run replaces the previous tiles of the same region, not those of the others.
+A run replaces the previous tiles.
 
-## Example: the whole world
+## Example
 
 201,926 flights, on a machine with 16 threads and 32 GB of memory. Corpus prepared and `VLT_DIR` set as above:
 
 ```sh
-# 1. the region is already in regions.toml: [world], bbox = [-180.0, -85.05, 180.0, 85.05]
-# 2. measure and colour; zooms from 0, to see the whole map at once (the default starts at 5)
-make tiles REGION=world STATS_ARGS="--min-zoom 0"
-# 3. look at it: http://<host>:8091/?region=world
+# 1. measure and colour
+make tiles
+# 2. look at it: http://<host>:8091/
 make up
-# 4. optional: the version without lone tracks, to give away
-make archive REGION=world
+# 3. optional: the version without lone tracks, to give away
+make archive
 ```
 
 | | Time | Result |
@@ -136,18 +127,17 @@ make archive REGION=world
 | `stats` | 3 min 33 s, of which 57 s to read the flights | 4.7 GB, up to 11 GB of memory |
 | `render` | 2 min 41 s | 6.3 GB, 82,708 tiles in each of the 6 modes |
 
-- Memory grows with the number of flights in the region, disk with the area flown over: two tiles out of
+- Memory grows with the number of flights, disk with the area flown over: two tiles out of
   three are at zoom 13. `--max-zoom 12` in `STATS_ARGS` saves them.
-- The end of the `traffic` scale is set for the whole region: at zoom 13 it is 283 flights here. A place
-  does not have the same colours in `world` and in a region of its own.
+- The end of the `traffic` scale is set for the whole map: at zoom 13 it is 283 flights here.
 - Where the corpus has few flights, `make archive` leaves little: it needs 3 flights in the same pixel.
 
 ## How it works
 
-- `stats` draws every flight as a line one pixel wide at every zoom (5 to 13), and keeps for each
+- `stats` draws every flight as a line one pixel wide at every zoom (0 to 13), and keeps for each
   pixel the number of different flights and the mean over them of the direction, share of the flight
   time elapsed, altitude, vertical speed and local solar time. A flight counts once per pixel, however
-  long it stays. Pixels outside the region are empty. Each zoom is drawn from the flights, not from
+  long it stays. Each zoom is drawn from the flights, not from
   the zoom below. Only the blocks of tiles where something flew are visited.
 - `render` colours them. In `traffic` the colour
   is the number of flights, log scale, up to the number that one occupied pixel in a thousand exceeds

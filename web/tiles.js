@@ -1,9 +1,8 @@
 // Test page of the map tiles written by heatmap-tiler (README.md).
-// Address: ?region=alpes_nord&mode=heading&base=topo&opacity=0.8#zoom/lat/lon
+// Address: ?mode=heading&base=topo&opacity=0.8#zoom/lat/lon
 const $ = (id) => document.getElementById(id);
 const query = new URLSearchParams(location.search);
-const region = query.get('region') ?? 'alpes_nord';
-const root = `data/${encodeURIComponent(region)}/`;
+const root = 'data/';
 
 const OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>';
 const bases = {
@@ -95,9 +94,9 @@ function saveView() {
 
 async function start() {
   const reply = await fetch(`${root}tiles.json`);
-  if (!reply.ok) throw new Error(`no tiles for ${region}: run "make tiles"`);
+  if (!reply.ok) throw new Error('no tiles: run "make tiles"');
   meta = await reply.json();
-  $('region').textContent = `${meta.name}, ${meta.flights.toLocaleString('en')} flights`;
+  $('flights').textContent = `${meta.flights.toLocaleString('en')} flights`;
   const [west, south, east, north] = meta.bounds;
   if (!viewFromHash()) map.fitBounds([[south, west], [north, east]]);
 

@@ -21,7 +21,6 @@ services:
     image: heatmap-tiler
     user: "${UID_GID:-1000:1000}"
     volumes:
-      - ./regions.toml:/regions.toml:ro
       - ./data:/data
       - ./dist:/dist
       - ${VLT_DIR:-../third_party/volight}:/vlt:ro

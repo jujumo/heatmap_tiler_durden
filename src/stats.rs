@@ -243,23 +243,6 @@ impl Block {
         self
     }
 
-    /// Empties the pixels out of `[x0, y0, x1, y1]`, in the unit of the points.
-    pub fn clip(&mut self, inside: &[i32; 4]) {
-        let unit = (SUB as i64) << (Z_REF - self.z);
-        let origin = [self.bx, self.by].map(|b| b as i64 * SIDE as i64);
-        let [x0, y0, x1, y1] = inside.map(|v| v as i64 / unit);
-        let (cols, rows) = (
-            x0 - origin[0]..=x1 - origin[0],
-            y0 - origin[1]..=y1 - origin[1],
-        );
-        for (i, cell) in self.cells.iter_mut().enumerate() {
-            let (c, r) = ((i % SIDE) as i64, (i / SIDE) as i64);
-            if !cols.contains(&c) || !rows.contains(&r) {
-                *cell = Cell::default();
-            }
-        }
-    }
-
     /// The tiles where something flew, as `(x, y, statistics)`.
     pub fn tiles(&self) -> Vec<(u32, u32, TileStats)> {
         let mut out = Vec::new();
@@ -527,16 +510,6 @@ mod tests {
         assert_eq!((spiral.len(), spiral[0].x), (1, points[41].x));
         assert!(s.iter().any(|p| p.progression == 125)); // one of four stretches at 200, the rest at 100
         assert!(s.iter().all(|p| (p.alt, p.vz, p.hour) == (50, -20, 130)));
-    }
-
-    #[test]
-    fn clipped_to_the_region() {
-        let mut b = Block::new(12, 0, 0);
-        b.draw(&Path2d::new(vec![at(10.5, 5.5, MOVE), at(90.5, 5.5, 0)]));
-        // pixels 20 to 60 of zoom 13 are pixels 10 to 30 of zoom 12
-        b.clip(&[20.5, 0.0, 60.5, 100.0].map(|v| (v * SUB) as i32));
-        let seen: Vec<usize> = (0..60).filter(|&x| pixel(&b, x, 2).n > 0).collect();
-        assert_eq!(seen, (10..=30).collect::<Vec<_>>());
     }
 
     #[test]

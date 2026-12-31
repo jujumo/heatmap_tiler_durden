@@ -8,7 +8,7 @@ heatmap_tiler_durden: raster map tiles of a corpus of Volight flights (README.md
 - `web/`: test page, static, no build step (`index.html`, `tiles.js`, Leaflet in `vendor/`).
 - `GIVEN_README.md`: the README put in the archive of `make archive`.
 - `doc/`: screenshots of the README, one per layer, taken from the tiles of `make archive` (no lone track).
-- `data/` (tiles by region) and `dist/` (archives): outputs, git-ignored. `regions.toml`: the regions.
+- `data/` (tiles of the whole world) and `dist/` (archive): outputs, git-ignored.
 - Docker only for running: `make tiles`, `make up` (port 8091), `make test` (cargo, local).
 
 Conventions: documents, code and comments in English; commit messages in French; no reference to
