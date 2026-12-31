@@ -44,6 +44,33 @@ impl Path2d {
     pub fn crosses(&self, area: &[i32; 4]) -> bool {
         self.boxes.iter().any(|b| overlap(b, area))
     }
+
+    /// The blocks of zoom `z` that the drawn stretches may touch inside `[x0, y0, x1, y1]`, each once.
+    /// Stretch by stretch: the box of a chunk with a jump in it can cover a continent.
+    pub fn blocks(&self, z: u32, inside: &[i32; 4]) -> Vec<(u32, u32)> {
+        let side = ((SIDE as i64) << (Z_REF - z)) * SUB as i64;
+        let block = |v: i32| (v as i64 / side) as u32;
+        let mut out = Vec::new();
+        for pair in self.points.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            let own = [a.x.min(b.x), a.y.min(b.y), a.x.max(b.x), a.y.max(b.y)];
+            if b.flags & MOVE != 0 || !overlap(&own, inside) {
+                continue;
+            }
+            let (x0, y0) = (own[0].max(inside[0]), own[1].max(inside[1]));
+            let (x1, y1) = (own[2].min(inside[2]), own[3].min(inside[3]));
+            for by in block(y0)..=block(y1) {
+                for bx in block(x0)..=block(x1) {
+                    if out.last() != Some(&(bx, by)) {
+                        out.push((bx, by));
+                    }
+                }
+            }
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// Drops the points closer than `gap` to the previous one kept, and gives the stretch that replaces
@@ -537,5 +564,22 @@ mod tests {
         let back = TileStats::read(&path).unwrap();
         fs::remove_file(&path).unwrap();
         assert_eq!(tile.pixels, back.pixels);
+    }
+
+    #[test]
+    fn blocks_follow_the_stretches_and_skip_the_jumps() {
+        let side = SIDE as f64;
+        let path = Path2d::new(vec![
+            at(10.0, 10.0, MOVE),
+            at(side + 10.0, 20.0, 0),
+            // recording error: a jump far away, not drawn
+            at(50.0 * side + 10.0, 50.0 * side + 10.0, MOVE),
+            at(50.0 * side + 20.0, 50.0 * side + 10.0, 0),
+        ]);
+        let world = [0, 0, i32::MAX, i32::MAX];
+        assert_eq!(path.blocks(13, &world), [(0, 0), (1, 0), (50, 50)]);
+        assert_eq!(path.blocks(12, &world), [(0, 0), (25, 25)]);
+        let west = [0, 0, (side * SUB) as i32 - 1, i32::MAX];
+        assert_eq!(path.blocks(13, &west), [(0, 0)]);
     }
 }

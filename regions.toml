@@ -3,3 +3,8 @@
 [alpes_nord]
 title = "Northern Alps"
 bbox = [5.3, 44.8, 7.2, 46.4]
+
+# The whole Web Mercator map. Add STATS_ARGS="--min-zoom 0" to see it from far away.
+[world]
+title = "World"
+bbox = [-180.0, -85.05, 180.0, 85.05]

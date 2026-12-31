@@ -19,9 +19,9 @@ use serde::{Deserialize, Serialize};
 
 use colour::Mode;
 use path::{mercator, SUB, TILE, Z_REF};
-use stats::{stats_path, Block, Path2d, TileStats, BLOCK};
+use stats::{stats_path, Block, Path2d, TileStats};
 
-/// Blocks drawn at the same time at the low zooms (each takes 130 MB).
+/// A block is shared between threads when it holds more than one flight in `PARTS` (each share takes 130 MB).
 const PARTS: usize = 12;
 
 #[derive(Parser)]
@@ -122,7 +122,14 @@ struct ModeMeta {
     unit: &'static str,
 }
 
+/// Stack of a worker thread. The default 2 MB overflow on the 50,000 tiles of a zoom of the whole world:
+/// a worker that waits takes other tiles on top of its stack.
+const STACK: usize = 64 << 20;
+
 fn main() -> Result<()> {
+    rayon::ThreadPoolBuilder::new()
+        .stack_size(STACK)
+        .build_global()?;
     match Cli::parse().command {
         Command::Stats(a) => measure(&a),
         Command::Render(a) => render(&a),
@@ -214,23 +221,21 @@ fn measure(args: &StatsArgs) -> Result<()> {
     for z in (args.min_zoom..=args.max_zoom).rev() {
         let shift = |v: i32| (v as u32 / SUB as u32 / TILE as u32) >> (Z_REF - z);
         let (tx, ty) = (shift(x0)..=shift(x1), shift(y0)..=shift(y1));
-        let b = BLOCK as u32;
-        let blocks: Vec<(u32, u32)> = (ty.start() / b..=ty.end() / b)
-            .flat_map(|by| (tx.start() / b..=tx.end() / b).map(move |bx| (bx, by)))
-            .collect();
+        // whole pixels, as `clip` does: those on the edge of the region are kept
+        let unit = (SUB as i32) << (Z_REF - z);
+        let (low, high) = (|v: i32| v / unit * unit, |v: i32| (v / unit + 1) * unit - 1);
+        let edge = [low(x0), low(y0), high(x1), high(y1)];
+        let blocks = flights_by_block(&paths, z, &edge);
+        // most flights may be in a few blocks: share those between the threads
+        let share = paths.len().div_ceil(PARTS);
         let written: usize = blocks
             .par_iter()
-            .map(|&(bx, by)| -> Result<usize> {
-                let area = Block::area(z, bx, by);
-                // few blocks at the low zooms: share the flights of each one between the threads
-                let share = paths.len().div_ceil((PARTS / blocks.len()).max(1)).max(1);
-                let block = paths
+            .map(|((bx, by), inside_block)| -> Result<usize> {
+                let block = inside_block
                     .par_chunks(share)
                     .map(|part| {
-                        let mut block = Block::new(z, bx, by);
-                        part.iter()
-                            .filter(|p| p.crosses(&area))
-                            .for_each(|p| block.draw(p));
+                        let mut block = Block::new(z, *bx, *by);
+                        part.iter().for_each(|&i| block.draw(&paths[i as usize]));
                         block
                     })
                     .reduce_with(Block::merge);
@@ -260,6 +265,21 @@ fn measure(args: &StatsArgs) -> Result<()> {
     };
     fs::write(dir.join("meta.json"), serde_json::to_vec_pretty(&meta)?)?;
     Ok(())
+}
+
+/// The blocks of zoom `z` where something flew inside `[x0, y0, x1, y1]`, each with the numbers of its
+/// flights, in order. A region as large as the world has a million blocks at zoom 13, nearly all empty.
+fn flights_by_block(paths: &[Path2d], z: u32, inside: &[i32; 4]) -> Vec<((u32, u32), Vec<u32>)> {
+    let mut pairs: Vec<((u32, u32), u32)> = paths
+        .par_iter()
+        .enumerate()
+        .flat_map_iter(|(i, p)| p.blocks(z, inside).into_iter().map(move |b| (b, i as u32)))
+        .collect();
+    pairs.par_sort_unstable();
+    pairs
+        .chunk_by(|a, b| a.0 == b.0)
+        .map(|same| (same[0].0, same.iter().map(|p| p.1).collect()))
+        .collect()
 }
 
 /// The tiles `(x, y)` of zoom `z` that have statistics.
