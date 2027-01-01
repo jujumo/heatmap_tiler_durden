@@ -80,26 +80,10 @@ volight/
 
 ### Format
 
-A Volight file is a flight cut into pieces: straight segments, spirals (thermals), stretches kept fix by
-fix, time on the ground, gaps of the recording. The tool reads:
-
-| From the file | Used for |
-|---|---|
-| positions of the pieces | the line drawn, and `heading` |
-| spirals | `heading` (no direction in a thermal) |
-| altitude | `altitude`, `climb` |
-| time | `progression`, `climb`, `hour` (with the longitude) |
-| ground and gaps | left out: only the airborne part is drawn, and nothing across a gap |
-
-Jumps faster than 45 m/s are recording errors and are not drawn either. The pilot's name and the other
-headers are not used: encode with `--no-pilot`.
-
-- **Version**: the files are decoded by `volight-core`, pinned to a revision in `Cargo.toml`. Files written
-  by a later version of the format may come out as `not readable`: move the pin, or encode with the
-  `volight` tool of that revision.
-- **Tolerances**: keep the defaults of the encoder (25 m across the track). A pixel of zoom 13 is about
-  14 m wide in the Alps.
-- **Size**: about 2 kB per hour of flight.
+[Volight](https://github.com/jujumo/volight) is a compact lossy format that stores a flight as a sequence of
+pieces (straight segments, spirals, time on the ground, gaps of the recording), in about 2 kB per hour of
+flight. The files are decoded by `volight-core`, pinned to a revision in `Cargo.toml`: files written by a
+later version of the format may come out as `not readable`.
 
 ### Getting the flights with flying_corpus
 
