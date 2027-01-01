@@ -5,7 +5,8 @@ Raster map tiles of a whole corpus of paragliding flights, in the way of the
 something else than the traffic: heading, progression, altitude, climb, hour. They are plain files:
 any web server gives them. A test page (Leaflet) compares the modes.
 
-The flights are [Volight](https://github.com/jujumo/volight) files (`.vlt`).
+The flights are [Volight](https://github.com/jujumo/volight) files (`.vlt`): they are the only input, and
+[Data](#data) says what is expected and how to get them.
 
 ## The layers
 
@@ -19,19 +20,49 @@ The northern Alps on the test page. Pixels with fewer than 3 flights are left em
 
 ## Quick start
 
+1. **Prepare the data**: a folder of Volight files, and its path in `.env` (see [Data](#data)).
+
+   ```sh
+   echo 'VLT_DIR=/path/to/volight' > .env
+   ```
+
+2. **Process it** (see [Making the tiles](#making-the-tiles)).
+
+   ```sh
+   make tiles                 # data/, from the flights
+   make tiles STATS=0         # colours only, from the statistics already there
+   ```
+
+3. **Look at it** on the test page.
+
+   ```sh
+   make up                    # http://<host>:8091, on every network interface
+   ```
+
+   `PORT` and `BIND` change where `make up` listens. The server has no authentication.
+
+4. **Give it away**, without the lone tracks (see [What comes out](#what-comes-out)).
+
+   ```sh
+   make archive               # dist/tiles.tar.gz
+   ```
+
+## Data
+
+### What is needed
+
+One input: a folder of [Volight](https://github.com/jujumo/volight) files, one `.vlt` per flight. Nothing
+else is read: no relief, no list or index of the flights, no metadata beside them, no network. No flight
+comes with this repository.
+
+The folder is given by `VLT_DIR`, in a `.env` file beside `compose.yaml` (git-ignored, read by
+`docker compose`), and mounted read-only:
+
 ```sh
-make tiles                 # data/, from the corpus
-make tiles STATS=0         # colours only, from the statistics already there
-make up                    # http://<host>:8091, on every network interface
-make archive               # dist/tiles.tar.gz, to give away
+VLT_DIR=/path/to/volight        # default: ../third_party/volight
 ```
 
-`PORT` and `BIND` change where `make up` listens. The server has no authentication.
-
-## Preparing the corpus
-
-The input is a folder of [Volight](https://github.com/jujumo/volight) files, one `.vlt` per flight. It is
-read recursively: the names and the sub-folders do not matter, and there is no list or index to write.
+### Expected structure
 
 ```
 volight/
@@ -39,31 +70,100 @@ volight/
   2024/<id>.vlt
 ```
 
-1. **Get the IGC files** in one folder, with any sub-folders. If they are packed, unpack them first.
-2. **Remove the duplicates.** The tool does not look for them: a flight present twice counts twice, and
-   passes `--min-flights` more easily.
-3. **Convert them** with the `volight` tool (Rust, see its README to install it):
+- The folder is read recursively, at any depth. The names and the sub-folders do not matter; the layout
+  by year above is only what the tools below write.
+- Only the files ending in `.vlt` are read. Anything else is ignored.
+- One file is one flight. Duplicates are not looked for: a flight present twice counts twice, and
+  passes `--min-flights` more easily.
+- A file that cannot be decoded is counted (`not readable` in the first line printed) and left out.
+- A folder without any readable flight stops `make tiles` before the previous statistics are replaced.
+
+### Format
+
+A Volight file is a flight cut into pieces: straight segments, spirals (thermals), stretches kept fix by
+fix, time on the ground, gaps of the recording. The tool reads:
+
+| From the file | Used for |
+|---|---|
+| positions of the pieces | the line drawn, and `heading` |
+| spirals | `heading` (no direction in a thermal) |
+| altitude | `altitude`, `climb` |
+| time | `progression`, `climb`, `hour` (with the longitude) |
+| ground and gaps | left out: only the airborne part is drawn, and nothing across a gap |
+
+Jumps faster than 45 m/s are recording errors and are not drawn either. The pilot's name and the other
+headers are not used: encode with `--no-pilot`.
+
+- **Version**: the files are decoded by `volight-core`, pinned to a revision in `Cargo.toml`. Files written
+  by a later version of the format may come out as `not readable`: move the pin, or encode with the
+  `volight` tool of that revision.
+- **Tolerances**: keep the defaults of the encoder (25 m across the track). A pixel of zoom 13 is about
+  14 m wide in the Alps.
+- **Size**: about 2 kB per hour of flight.
+
+### Getting the flights with flying_corpus
+
+`flying_corpus` builds a corpus of flights from several providers. It gives them as
+[IGCZ](https://github.com/baptistemarchand/igcz) files (lossless IGC) and does not write Volight: the
+conversion is the last step here.
+
+1. **Get the flights** of each provider, and their list in the common format:
 
    ```sh
-   volight convert igc/ -d volight/ --no-pilot
+   flying_corpus harvest free_flight_db
+   flying_corpus format free_flight_db
+   flying_corpus format local              # your own IGC files, put in corpus/raw/local/
    ```
 
-   It uses every core (about 4 ms per flight and per core), keeps the sub-folders, skips what is already
-   converted, so it can be stopped and run again after adding flights, and lists the files it cannot read.
-   A flight takes about 2 kB per hour. `--no-pilot` leaves the pilot's name out; the tiles never use it.
-   Keep the default tolerances (25 m across the track): a pixel of zoom 13 is about 14 m wide in the Alps.
-4. **Check the count**: `find volight -name '*.vlt' | wc -l` against the number of IGC files.
-5. **Say where it is**, in a `.env` file beside `compose.yaml` (git-ignored, read by `docker compose`):
+2. **Remove the duplicates**: the same flight is often on several sites.
 
    ```sh
-   VLT_DIR=/path/to/volight        # default: ../third_party/volight
+   flying_corpus merge                     # corpus/cache/merged/flights.csv, each flight once
    ```
 
-The corpus is mounted read-only. No flight comes with this repository.
+3. **Convert** the flights of that list, whose column `file` is the path of the `.igcz` from the corpus
+   root. From that root, with the `igcz` and `volight` tools:
 
-What the tool does with the flights: it draws the airborne part only, nothing across the gaps of the
-recording nor the jumps faster than 45 m/s. A file it cannot read is
-counted (`not readable` in the first line printed) and left out.
+   ```sh
+   python3 -c "
+   import csv
+   for row in csv.DictReader(open('cache/merged/flights.csv')):
+       print(row['date'][:4], row['file'])
+   " | while read -r year file; do
+       out=cache/merged/volight/$year/$(basename "${file%.igcz}").vlt
+       [ -e "$out" ] && continue
+       mkdir -p "$(dirname "$out")"
+       igcz decode "$file" - | volight encode /dev/stdin -o "$out" --no-pilot
+   done
+   ```
+
+   It is an encoding computed from the corpus, so it goes in `cache/`. A few milliseconds per flight, one at a
+   time; it can be stopped and run again.
+
+4. **Check the count**: `find cache/merged/volight -name '*.vlt' | wc -l` against the lines of the list.
+5. **Say where it is**: `VLT_DIR=/path/to/corpus/cache/merged/volight`.
+
+What the corpus ends up holding, of which only the last folder is read here:
+
+```
+corpus/
+  raw/<provider>/...                      the .igcz, as received
+  formatted/<provider>/flights.csv        the flights of one provider
+  cache/merged/flights.csv                the flights of every provider, each one once
+  cache/merged/volight/<year>/<id>.vlt    VLT_DIR
+```
+
+### Without flying_corpus
+
+From a folder of IGC files, with any sub-folders (unpack them first, and remove the duplicates yourself):
+
+```sh
+volight convert igc/ -d volight/ --no-pilot
+```
+
+It uses every core (about 4 ms per flight and per core), keeps the sub-folders, skips what is already
+converted, so it can be stopped and run again after adding flights, and lists the files it cannot read.
+Check the count: `find volight -name '*.vlt' | wc -l` against the number of IGC files.
 
 ## Making the tiles
 
@@ -111,7 +211,7 @@ A run replaces the previous tiles.
 
 ## Example
 
-201,926 flights, on a machine with 16 threads and 32 GB of memory. Corpus prepared and `VLT_DIR` set as above:
+201,926 flights, on a machine with 16 threads and 32 GB of memory. Flights prepared and `VLT_DIR` set as in [Data](#data):
 
 ```sh
 # 1. measure and colour
